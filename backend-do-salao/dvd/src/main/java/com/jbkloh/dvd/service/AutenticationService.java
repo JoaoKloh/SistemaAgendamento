@@ -3,10 +3,17 @@ package com.jbkloh.dvd.service;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
+import org.springframework.security.authentication.AuthenticationTrustResolver;
+import org.springframework.security.authentication.AuthenticationTrustResolverImpl;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,6 +31,8 @@ import lombok.RequiredArgsConstructor;
 @Service
 @RequiredArgsConstructor
 public class AutenticationService {
+
+    private static final AuthenticationTrustResolver TRUST_RESOLVER = new AuthenticationTrustResolverImpl();
 
     private final TokenService tokenService;
     private final TokenRefreshService tokenRefreshService;
@@ -58,6 +67,79 @@ public class AutenticationService {
         var novoRefreshToken = tokenRefreshService.criarRefreshToken(user);
 
         return new TokenResponseDTO(novoAccessToken, novoRefreshToken.getToken(), "Bearer");
+    }
+
+    /**
+     * Emite um novo access token a partir do refresh token do cookie.
+     *
+     * Não há rotação: o refresh token mantém a expiração definida no login,
+     * então a sessão não se estende indefinidamente e abas concorrentes não
+     * invalidam umas às outras (só existe um refresh token por usuário).
+     *
+     * Sem @Transactional de propósito: validarRefreshToken roda na própria
+     * transação, assim a remoção de um token expirado é efetivada mesmo
+     * quando a renovação é rejeitada.
+     */
+    public List<ResponseCookie> renovarAccessToken(String refreshTokenStr, String accessTokenAtual) {
+        if (possuiAutenticacaoValida()) {
+            throw new AppException("A sessão atual ainda é válida; renovação não necessária.", HttpStatus.CONFLICT);
+        }
+
+        if (!formatoRefreshTokenValido(refreshTokenStr)) {
+            throw new AppException("Refresh Token ausente ou inválido.", HttpStatus.UNAUTHORIZED);
+        }
+
+        RefreshTokenEntity refreshTokenEntity = tokenRefreshService.validarRefreshToken(refreshTokenStr);
+
+        // Recarrega o usuário para gerar o token com as permissões atuais do
+        // banco, e não com o que estava no registro/JWT anterior.
+        UsuarioEntity usuario = Optional.ofNullable(refreshTokenEntity.getUser())
+            .map(UsuarioEntity::getId)
+            .flatMap(usuarioRepository::findById)
+            .filter(u -> u.getEmail() != null && u.getPermissoes() != null && !u.getPermissoes().isEmpty())
+            .orElseThrow(() -> new AppException("Usuário não elegível para renovação.", HttpStatus.UNAUTHORIZED));
+
+        if (accessTokenAtual != null && !accessTokenAtual.isBlank()) {
+            validarDonoDoAccessToken(accessTokenAtual, usuario);
+        }
+
+        return List.of(gerarCookieToken(usuario), gerarCookieApoioAutenticacao());
+    }
+
+    // O filtro JWT só deixa uma autenticação real no contexto quando o access
+    // token é válido; anônimo ou não autenticado não bloqueiam a renovação.
+    private boolean possuiAutenticacaoValida() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null
+            && authentication.isAuthenticated()
+            && !TRUST_RESOLVER.isAnonymous(authentication);
+    }
+
+    // Refresh tokens são UUIDs (ver TokenRefreshService); qualquer outro
+    // formato, como um JWT de acesso, é rejeitado sem consultar o banco.
+    private boolean formatoRefreshTokenValido(String refreshTokenStr) {
+        if (refreshTokenStr == null || refreshTokenStr.isBlank()) {
+            return false;
+        }
+        try {
+            return UUID.fromString(refreshTokenStr).toString().equals(refreshTokenStr);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    // Se o navegador ainda enviou o access token expirado, ele precisa ter
+    // assinatura válida e pertencer ao mesmo dono do refresh token.
+    private void validarDonoDoAccessToken(String accessToken, UsuarioEntity usuario) {
+        String subject;
+        try {
+            subject = tokenService.extrairSubjectIgnorandoExpiracao(accessToken);
+        } catch (JwtException e) {
+            throw new AppException("Access Token inválido.", HttpStatus.UNAUTHORIZED);
+        }
+        if (subject == null || !subject.equalsIgnoreCase(usuario.getEmail())) {
+            throw new AppException("Refresh Token não corresponde ao usuário da sessão.", HttpStatus.UNAUTHORIZED);
+        }
     }
 
     @Transactional

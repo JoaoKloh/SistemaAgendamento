@@ -2,6 +2,9 @@ import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import { decodeJwt } from 'jose'
 import { exigeAutenticacao, montarUrlLogin, obterDestinoSeguro, REDIRECT_PARAM } from '@/lib/auth-redirect'
+import { renovarSessaoNoServidor, type ResultadoRenovacaoServidor } from '@/lib/auth-refresh'
+
+const BACKEND_URL = process.env.BACKEND_API_URL || 'http://localhost:8080'
 
 // Retorna true apenas para um JWT decodificável e ainda não expirado.
 function tokenValido(token: string | undefined): boolean {
@@ -14,9 +17,44 @@ function tokenValido(token: string | undefined): boolean {
   }
 }
 
-export function middleware(request: NextRequest) {
-  const tokenCookie = request.cookies.get('accessToken')
-  const token = tokenCookie?.value
+export async function middleware(request: NextRequest) {
+  let token = request.cookies.get('accessToken')?.value
+
+  // 0. Access token ausente/expirado mas refresh token presente: tenta
+  // renovar antes de decidir. Com sucesso, o novo token segue tanto para o
+  // navegador (Set-Cookie) quanto para o SSR desta mesma requisição.
+  let renovacao: ResultadoRenovacaoServidor | null = null
+  if (!tokenValido(token) && request.cookies.has('refreshToken')) {
+    renovacao = await renovarSessaoNoServidor(
+      BACKEND_URL,
+      request.headers.get('cookie') ?? '',
+      request.headers.get('x-forwarded-for'),
+    )
+    if (renovacao.status === 'renovado') {
+      token = renovacao.accessToken
+      request.cookies.set('accessToken', renovacao.accessToken)
+    }
+    console.log("token renovado")
+  }
+
+  const response = decidirRota(request, token, renovacao?.status === 'renovado')
+
+  if (renovacao?.status === 'renovado') {
+    for (const cookie of renovacao.setCookies) {
+      response.headers.append('set-cookie', cookie)
+    }
+  } else if (renovacao?.status === 'sessao-expirada') {
+    // O backend confirmou que o refresh token não vale mais: remove os
+    // cookies para não repetir a tentativa a cada navegação.
+    response.cookies.delete('accessToken')
+    response.cookies.delete('refreshToken')
+    response.cookies.delete('is-authenticated')
+  }
+
+  return response
+}
+
+function decidirRota(request: NextRequest, token: string | undefined, renovado: boolean): NextResponse {
   const { pathname, search } = request.nextUrl
 
   const isAdminRoute = pathname.startsWith('/admin')
@@ -93,7 +131,9 @@ export function middleware(request: NextRequest) {
     }
   }
 
-  return NextResponse.next()
+  // Após renovar, repassa o cookie de requisição atualizado para que os
+  // Server Components (backendFetch) já usem o novo access token.
+  return renovado ? NextResponse.next({ request: { headers: request.headers } }) : NextResponse.next()
 }
 
 export const config = {

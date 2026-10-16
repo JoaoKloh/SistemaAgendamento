@@ -16,6 +16,7 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
@@ -42,6 +43,8 @@ import lombok.RequiredArgsConstructor;
 @EnableMethodSecurity
 @RequiredArgsConstructor
 public class SegurancaConfig {
+
+    private static final String ROTA_RENOVACAO = "/login/refreshToken";
 
     private final LimitRequest limitRequest;
     private final RSAKeyProperties keys;
@@ -88,15 +91,41 @@ public class SegurancaConfig {
 
     private BearerTokenResolver cookieTokenResolver() {
         return request -> {
+            String token = null;
             if (request.getCookies() != null) {
                 for (jakarta.servlet.http.Cookie cookie : request.getCookies()) {
                     if ("accessToken".equals(cookie.getName())) {
-                        return cookie.getValue();
+                        token = cookie.getValue();
+                        break;
                     }
                 }
             }
-            return null;
+
+            // Na renovação, um access token expirado/inválido não pode barrar a
+            // requisição com 401 antes do controller: ele é ignorado aqui e o
+            // AutenticationService valida o refresh token (e a assinatura desse
+            // access token) por conta própria. Um token válido continua sendo
+            // resolvido, para que o serviço recuse renovar uma sessão ativa.
+            // Todas as outras rotas mantêm o comportamento original.
+            if (token != null && ehRotaDeRenovacao(request) && !accessTokenValido(token)) {
+                return null;
+            }
+            return token;
         };
+    }
+
+    private boolean ehRotaDeRenovacao(jakarta.servlet.http.HttpServletRequest request) {
+        return HttpMethod.POST.matches(request.getMethod())
+            && (request.getContextPath() + ROTA_RENOVACAO).equals(request.getRequestURI());
+    }
+
+    private boolean accessTokenValido(String token) {
+        try {
+            jwtDecoder().decode(token);
+            return true;
+        } catch (JwtException e) {
+            return false;
+        }
     }
 
     @Bean

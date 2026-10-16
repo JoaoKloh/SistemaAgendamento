@@ -8,6 +8,7 @@ import { formatPrice } from "@/lib/date-utils"
 import { montarUrlLogin, MEUS_AGENDAMENTOS_PATH } from "@/lib/auth-redirect"
 import { SessaoExpiradaError, useMeusAgendamentos } from "@/lib/hooks/use-meus-agendamentos"
 import type { AgendamentoUsuarioDTO } from "@/lib/types/booking"
+import { apiFetch } from "@/lib/api-client"
 
 interface MeusAgendamentosListaProps {
   agendamentosIniciais?: AgendamentoUsuarioDTO[]
@@ -33,7 +34,7 @@ export function MeusAgendamentosLista({ agendamentosIniciais }: MeusAgendamentos
 
     setCancelandoId(agendamento.idAgendamento)
     try {
-      const res = await fetch(`/api/usuario/agendamentos/${agendamento.idAgendamento}/cancelar`, {
+      const res = await apiFetch(`/api/usuario/agendamentos/${agendamento.idAgendamento}/cancelar`, {
         method: "PATCH",
         credentials: "include",
       })

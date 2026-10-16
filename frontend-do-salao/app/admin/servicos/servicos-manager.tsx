@@ -3,6 +3,7 @@
 import { useRef, useState } from "react"
 import Image from "next/image"
 import { Trash2, Pencil, Scissors, Package, ImagePlus, Loader2 } from "lucide-react"
+import { apiFetch } from "@/lib/api-client"
 
 export interface ItemDTO {
   id: number
@@ -83,7 +84,7 @@ export function ServicosManager({ initialServicos, initialProdutos }: ServicosMa
       uploadData.append("file", arquivo)
       uploadData.append("pasta", "produtos")
 
-      const res = await fetch("/api/upload", {
+      const res = await apiFetch("/api/upload", {
         method: "POST",
         credentials: "include",
         body: uploadData,
@@ -132,7 +133,7 @@ export function ServicosManager({ initialServicos, initialProdutos }: ServicosMa
   }
 
   const recarregarLista = async (isServico: boolean) => {
-    const res = await fetch(isServico ? "/api/servicos" : "/api/servicos/produtos", {
+    const res = await apiFetch(isServico ? "/api/servicos" : "/api/servicos/produtos", {
       credentials: "include",
     })
     if (!res.ok) return
@@ -145,7 +146,7 @@ export function ServicosManager({ initialServicos, initialProdutos }: ServicosMa
   const salvarEdicao = async (edicao: { id: number; isServico: boolean }) => {
     const endpoint = edicao.isServico ? `/api/servicos/${edicao.id}` : `/api/servicos/produtos/${edicao.id}`
 
-    const res = await fetch(endpoint, {
+    const res = await apiFetch(endpoint, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
@@ -199,7 +200,7 @@ export function ServicosManager({ initialServicos, initialProdutos }: ServicosMa
     const endpoint = isServico ? "/api/admin/criarServico" : "/api/admin/criarProduto"
 
     try {
-      const res = await fetch(endpoint, {
+      const res = await apiFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -232,7 +233,7 @@ export function ServicosManager({ initialServicos, initialProdutos }: ServicosMa
     if (!confirm("Deseja realmente apagar este item?")) return
 
     try {
-      const res = await fetch(`/api/admin/apagarServico/${id}`, {
+      const res = await apiFetch(`/api/admin/apagarServico/${id}`, {
         method: "DELETE",
         credentials: "include",
       })

@@ -6,6 +6,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -13,6 +15,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -29,6 +34,8 @@ import com.jbkloh.dvd.service.AgendamentoService;
 import com.jbkloh.dvd.service.PortfolioService;
 import com.jbkloh.dvd.service.ServicoPrestadoService;
 import com.jbkloh.dvd.service.SseService;
+
+import jakarta.servlet.http.Cookie;
 
 /**
  * Teste de regressão para a falha crítica encontrada na revisão de arquitetura:
@@ -86,6 +93,26 @@ private PortfolioService portfolioService;
     @WithMockUser(roles = "USER")
     void usuarioComum_naoDeveAcessarRotaDeAdmin() throws Exception {
         mockMvc.perform(get("/admin/agendamentos"))
+            .andExpect(status().isForbidden());
+    }
+
+    @Autowired
+    private JwtEncoder jwtEncoder;
+
+    // Pelo caminho real (cookie + filtro JWT), papel insuficiente é 403 e não
+    // 401: é o que impede o frontend de tentar renovar a sessão nesse caso.
+    @Test
+    void usuarioComumComAccessTokenValidoEmCookie_deveReceber403() throws Exception {
+        Instant agora = Instant.now();
+        String token = jwtEncoder.encode(JwtEncoderParameters.from(JwtClaimsSet.builder()
+            .issuer("marieeanne-auth-server")
+            .issuedAt(agora)
+            .expiresAt(agora.plus(1, ChronoUnit.HOURS))
+            .subject("cliente@teste.com")
+            .claim("roles", List.of("ROLE_USER"))
+            .build())).getTokenValue();
+
+        mockMvc.perform(get("/admin/agendamentos").cookie(new Cookie("accessToken", token)))
             .andExpect(status().isForbidden());
     }
 

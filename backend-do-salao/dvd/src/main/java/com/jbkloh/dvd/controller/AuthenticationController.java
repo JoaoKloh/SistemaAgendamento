@@ -10,6 +10,7 @@ import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -87,6 +88,24 @@ public class AuthenticationController {
     public ResponseEntity<TokenResponseDTO> refreshToken(@Valid @RequestBody TokenRequestDTO tokenRequestDTO) {
         TokenResponseDTO response = authenticationService.refreshToken(tokenRequestDTO.refreshToken());
         return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Renova o access token usando o refresh token do cookie HttpOnly. Os
+     * tokens trafegam apenas em Set-Cookie; a resposta não tem corpo.
+     */
+    @PostMapping("/refreshToken")
+    public ResponseEntity<Void> renovarAccessToken(
+            @CookieValue(name = "refreshToken", required = false) String refreshToken,
+            @CookieValue(name = "accessToken", required = false) String accessToken) {
+
+        List<ResponseCookie> cookies = authenticationService.renovarAccessToken(refreshToken, accessToken);
+
+        var responseBuilder = ResponseEntity.noContent();
+        for (ResponseCookie cookie : cookies) {
+            responseBuilder.header(HttpHeaders.SET_COOKIE, cookie.toString());
+        }
+        return responseBuilder.build();
     }
 
     @PostMapping("/logout")

@@ -1,9 +1,10 @@
 import useSWR from "swr"
 import type { AgendamentoUsuarioDTO } from "@/lib/types/booking"
+import { apiFetch } from "@/lib/api-client"
 
 export class SessaoExpiradaError extends Error {}
 
-const fetcher = (url: string) => fetch(url).then((res) => {
+const fetcher = (url: string) => apiFetch(url).then((res) => {
   if (res.status === 401) throw new SessaoExpiradaError("Sua sessão expirou. Faça login novamente.")
   if (!res.ok) throw new Error("Não foi possível carregar seus agendamentos.")
   return res.json()

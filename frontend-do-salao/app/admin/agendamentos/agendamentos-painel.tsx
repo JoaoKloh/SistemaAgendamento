@@ -21,6 +21,7 @@ import {
 import { cn } from "@/lib/utils"
 import { useServicos } from "@/lib/hooks/use-servicos"
 import { useProdutos } from "@/lib/hooks/use-produtos"
+import { apiFetch } from "@/lib/api-client"
 
 export interface AgendamentoDetalhadoResponseDTO {
   agendamentoId: number
@@ -219,7 +220,7 @@ export function AgendamentosPainel({ dataInicial, agendamentosIniciais }: Agenda
 
     const fetchAgendamentosDoDia = async () => {
       try {
-        const res = await fetch(`/api/admin/agendamento/dia?data=${dataSelecionada}`, {
+        const res = await apiFetch(`/api/admin/agendamento/dia?data=${dataSelecionada}`, {
           credentials: "include",
         })
         if (res.ok && !cancelado) {
@@ -349,7 +350,7 @@ export function AgendamentosPainel({ dataInicial, agendamentosIniciais }: Agenda
   // (a resposta do PUT/DELETE não traz os dados completos do agendamento).
   const recarregarAgendamentosDoDia = async () => {
     try {
-      const res = await fetch(`/api/admin/agendamento/dia?data=${dataSelecionada}`, {
+      const res = await apiFetch(`/api/admin/agendamento/dia?data=${dataSelecionada}`, {
         credentials: "include",
       })
       if (res.ok) {
@@ -374,8 +375,8 @@ export function AgendamentosPainel({ dataInicial, agendamentosIniciais }: Agenda
       setCarregandoItens(true)
       try {
         const [resServicos, resProdutos] = await Promise.all([
-          fetch("/api/servicos", { credentials: "include" }),
-          fetch("/api/servicos/produtos", { credentials: "include" }),
+          apiFetch("/api/servicos", { credentials: "include" }),
+          apiFetch("/api/servicos/produtos", { credentials: "include" }),
         ])
         if (!resServicos.ok || !resProdutos.ok) {
           throw new Error("Não foi possível carregar a lista de serviços e produtos.")
@@ -417,7 +418,7 @@ export function AgendamentosPainel({ dataInicial, agendamentosIniciais }: Agenda
 
     setSalvandoEdicao(true)
     try {
-      const res = await fetch("/api/admin/atualizar", {
+      const res = await apiFetch("/api/admin/atualizar", {
         method: "PUT",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -455,7 +456,7 @@ export function AgendamentosPainel({ dataInicial, agendamentosIniciais }: Agenda
 
     setCancelando(true)
     try {
-      const res = await fetch(`/api/admin/agendamento/${agendamentoSelecionado.agendamentoId}/cancelar`, {
+      const res = await apiFetch(`/api/admin/agendamento/${agendamentoSelecionado.agendamentoId}/cancelar`, {
         method: "PATCH",
         credentials: "include",
       })
@@ -522,7 +523,7 @@ export function AgendamentosPainel({ dataInicial, agendamentosIniciais }: Agenda
 
     setCriando(true)
     try {
-      const res = await fetch("/api/admin/agendamento/criar", {
+      const res = await apiFetch("/api/admin/agendamento/criar", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -567,7 +568,7 @@ export function AgendamentosPainel({ dataInicial, agendamentosIniciais }: Agenda
 
     setExcluindo(true)
     try {
-      const res = await fetch(`/api/admin/apagar/${agendamentoSelecionado.agendamentoId}`, {
+      const res = await apiFetch(`/api/admin/apagar/${agendamentoSelecionado.agendamentoId}`, {
         method: "DELETE",
         credentials: "include",
       })

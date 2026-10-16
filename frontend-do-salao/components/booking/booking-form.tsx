@@ -18,6 +18,7 @@ import { BookingSummary } from "@/components/booking/booking-summary"
 import { ProdutoSelector } from "@/components/booking/produto-selector"
 import { ProdutosResumo } from "@/components/booking/produtos-resumo"
 import type { ServicoDTO } from "@/lib/types/booking"
+import { apiFetch } from "@/lib/api-client"
 
 type BookingStep = "form" | "produtos"
 
@@ -163,7 +164,7 @@ export function BookingForm({ initialServicos }: BookingFormProps) {
     }
 
     try {
-      const res = await fetch("/api/agendamento/criar", {
+      const res = await apiFetch("/api/agendamento/criar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),

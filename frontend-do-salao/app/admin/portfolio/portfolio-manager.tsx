@@ -5,6 +5,7 @@ import Image from "next/image"
 import { toast } from "sonner"
 import { ImagePlus, Loader2, Trash2, Upload } from "lucide-react"
 import type { PortfolioFotoDTO } from "@/lib/types/portfolio"
+import { apiFetch } from "@/lib/api-client"
 
 interface PortfolioManagerProps {
   fotosIniciais: PortfolioFotoDTO[]
@@ -57,7 +58,7 @@ export function PortfolioManager({ fotosIniciais }: PortfolioManagerProps) {
       const formData = new FormData()
       formData.append("file", arquivo)
 
-      const res = await fetch("/api/upload", {
+      const res = await apiFetch("/api/upload", {
         method: "POST",
         credentials: "include",
         body: formData,
@@ -91,7 +92,7 @@ export function PortfolioManager({ fotosIniciais }: PortfolioManagerProps) {
 
     setSalvando(true)
     try {
-      const res = await fetch("/api/admin/criar/portfolio", {
+      const res = await apiFetch("/api/admin/criar/portfolio", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -119,7 +120,7 @@ export function PortfolioManager({ fotosIniciais }: PortfolioManagerProps) {
 
     setExcluindoId(foto.id)
     try {
-      const res = await fetch(`/api/admin/deletar/portfolio/${foto.id}`, {
+      const res = await apiFetch(`/api/admin/deletar/portfolio/${foto.id}`, {
         method: "DELETE",
         credentials: "include",
       })

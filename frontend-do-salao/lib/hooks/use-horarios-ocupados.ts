@@ -1,6 +1,7 @@
 import useSWR from "swr"
+import { apiFetch } from "@/lib/api-client"
 
-const fetcher = (url: string) => fetch(url).then((res) => {
+const fetcher = (url: string) => apiFetch(url).then((res) => {
   if (!res.ok) throw new Error("Não foi possível carregar os horários ocupados.")
   return res.json()
 })

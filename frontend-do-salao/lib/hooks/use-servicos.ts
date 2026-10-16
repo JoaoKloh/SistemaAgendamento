@@ -1,7 +1,8 @@
 import useSWR from "swr"
 import type { ServicoDTO } from "@/lib/types/booking"
+import { apiFetch } from "@/lib/api-client"
 
-const fetcher = (url: string) => fetch(url).then((res) => {
+const fetcher = (url: string) => apiFetch(url).then((res) => {
   if (!res.ok) throw new Error("Não foi possível carregar os serviços.")
   return res.json()
 })
