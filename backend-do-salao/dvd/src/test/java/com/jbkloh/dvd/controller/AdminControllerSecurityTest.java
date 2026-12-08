@@ -64,6 +64,7 @@ import jakarta.servlet.http.Cookie;
 })
 @WebMvcTest(AdminController.class)
 @TestPropertySource(properties = {
+    "APPLICATION_NAME=dvd",
     "url.frontend=http://localhost:3000",
     "RSA_PUBLIC_KEY_PATH=src/test/resources/keys/public.pem",
     "RSA_PRIVATE_KEY_PATH=src/test/resources/keys/private.pem"

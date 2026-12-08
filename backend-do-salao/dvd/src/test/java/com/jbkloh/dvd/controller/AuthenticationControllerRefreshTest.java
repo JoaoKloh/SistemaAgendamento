@@ -76,6 +76,7 @@ import jakarta.servlet.http.Cookie;
 })
 @WebMvcTest(AuthenticationController.class)
 @TestPropertySource(properties = {
+    "APPLICATION_NAME=dvd",
     "url.frontend=http://localhost:3000",
     "api.security.refresh.expiration-days=7",
     "RSA_PUBLIC_KEY_PATH=src/test/resources/keys/public.pem",
