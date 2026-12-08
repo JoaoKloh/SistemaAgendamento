@@ -47,7 +47,7 @@ export function BookingForm({ initialServicos }: BookingFormProps) {
   const [email, setEmail] = useState("")
   const [phone, setPhone] = useState("")
 
-  const { busyTimeSlots, isLoadingHorarios } = useHorariosOcupados(selectedDayFormatted || null)
+  const { busyTimeSlots, isLoadingHorarios, isDiaSuspenso } = useHorariosOcupados(selectedDayFormatted || null)
 
   // Gera os dias estritamente no cliente após a montagem do DOM: getNextDays
   // depende do relógio local do navegador, então calculá-lo durante a
@@ -127,6 +127,7 @@ export function BookingForm({ initialServicos }: BookingFormProps) {
     selectedItensIds.length > 0 &&
     selectedDayFormatted &&
     time &&
+    !isDiaSuspenso &&
     name.trim() &&
     email.trim() &&
     phone.trim() &&
@@ -226,6 +227,7 @@ export function BookingForm({ initialServicos }: BookingFormProps) {
               time={time}
               busyTimeSlots={busyTimeSlots}
               isLoading={isLoadingHorarios}
+              isDiaSuspenso={isDiaSuspenso}
               onSelect={setTime}
             />
           </div>

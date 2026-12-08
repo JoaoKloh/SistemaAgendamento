@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import {
   Bell,
+  CalendarCheck2,
+  CalendarX2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -22,6 +24,8 @@ import { cn } from "@/lib/utils"
 import { useServicos } from "@/lib/hooks/use-servicos"
 import { useProdutos } from "@/lib/hooks/use-produtos"
 import { apiFetch } from "@/lib/api-client"
+import { SuspenderDataDialog } from "./suspender-data-dialog"
+import { ReativarDatasDialog } from "./reativar-datas-dialog"
 
 export interface AgendamentoDetalhadoResponseDTO {
   agendamentoId: number
@@ -188,6 +192,11 @@ export function AgendamentosPainel({ dataInicial, agendamentosIniciais }: Agenda
   const [criando, setCriando] = useState(false)
   const { servicos, isLoadingServicos, errorServicos } = useServicos()
   const { produtos, isLoadingProdutos, errorProdutos } = useProdutos(novoAberto)
+
+  // Suspensão de data (bloqueia novos agendamentos e cancela os do dia)
+  const [suspensaoAberta, setSuspensaoAberta] = useState(false)
+  // Reativação de datas suspensas (a lista é buscada ao abrir o modal)
+  const [reativacaoAberta, setReativacaoAberta] = useState(false)
 
   const dataInputRef = useRef<HTMLInputElement>(null)
   const scrollAreaRef = useRef<HTMLDivElement>(null)
@@ -559,6 +568,16 @@ export function AgendamentosPainel({ dataInicial, agendamentosIniciais }: Agenda
     }
   }
 
+  // Os cancelamentos também chegam pelo SSE "agendamento-cancelado", mas a
+  // recarga garante a grade correta mesmo com o stream desconectado (a lista
+  // do dia só traz agendamentos ativos). Outras datas são buscadas ao navegar.
+  const handleDataSuspensa = async (data: string) => {
+    setSuspensaoAberta(false)
+    if (data === dataSelecionada) {
+      await recarregarAgendamentosDoDia()
+    }
+  }
+
   const handleExcluir = async () => {
     if (!agendamentoSelecionado) return
     const confirmado = window.confirm(
@@ -774,8 +793,43 @@ export function AgendamentosPainel({ dataInicial, agendamentosIniciais }: Agenda
             <Plus className="h-5 w-5" />
             <span className="hidden sm:inline">Adicionar agendamento</span>
           </button>
+          {/* Abaixo de sm só o ícone (como "Adicionar agendamento"), para as
+              quatro ações caberem na barra em telas estreitas. */}
+          <button
+            type="button"
+            onClick={() => setSuspensaoAberta(true)}
+            aria-label="Suspender data"
+            title="Suspender data"
+            className="flex h-9 items-center justify-center gap-1.5 rounded-full px-3 text-sm font-semibold text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          >
+            <CalendarX2 className="h-4 w-4" />
+            <span className="hidden sm:inline">Suspender data</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setReativacaoAberta(true)}
+            aria-label="Reativar datas"
+            title="Reativar datas"
+            className="flex h-9 items-center justify-center gap-1.5 rounded-full px-3 text-sm font-semibold text-emerald-600 hover:bg-emerald-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          >
+            <CalendarCheck2 className="h-4 w-4" />
+            <span className="hidden sm:inline">Reativar datas</span>
+          </button>
         </div>
       </div>
+
+      {suspensaoAberta && (
+        <SuspenderDataDialog
+          dataSugerida={dataSelecionada}
+          dataMinima={dataInicial}
+          onFechar={() => setSuspensaoAberta(false)}
+          onSuspensa={handleDataSuspensa}
+        />
+      )}
+
+      {reativacaoAberta && (
+        <ReativarDatasDialog dataMinima={dataInicial} onFechar={() => setReativacaoAberta(false)} />
+      )}
 
       {/* Criação manual de agendamento */}
       {novoAberto && (
