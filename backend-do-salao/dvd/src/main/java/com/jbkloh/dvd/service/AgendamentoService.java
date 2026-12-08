@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +21,9 @@ import com.jbkloh.dvd.dto.request.AgendamentoUpdateRequestDTO;
 import com.jbkloh.dvd.dto.response.AgendamentoDetalhadoResponseDTO;
 import com.jbkloh.dvd.dto.response.AgendamentoResponseDTO;
 import com.jbkloh.dvd.dto.response.AgendamentoResponseUsuarioDTO;
+import com.jbkloh.dvd.dto.response.DataSuspensaItemResponseDTO;
+import com.jbkloh.dvd.dto.response.DataSuspensaResponseDTO;
+import com.jbkloh.dvd.dto.response.DestinatarioCancelamentoDTO;
 import com.jbkloh.dvd.dto.response.DashboardResumoResponseDTO;
 import com.jbkloh.dvd.dto.response.ItemRankingComTipoResponseDTO;
 import com.jbkloh.dvd.dto.response.ItemRankingResponseDTO;
@@ -28,9 +32,11 @@ import com.jbkloh.dvd.enums.TipoItem;
 import com.jbkloh.dvd.exception.AppException;
 import com.jbkloh.dvd.model.AgendamentoEntity;
 import com.jbkloh.dvd.model.ClienteEntity;
+import com.jbkloh.dvd.model.DataSuspensaEntity;
 import com.jbkloh.dvd.model.ServicoEntity;
 import com.jbkloh.dvd.model.UsuarioEntity;
 import com.jbkloh.dvd.repository.AgendamentoRepository;
+import com.jbkloh.dvd.repository.DataSuspensaRepository;
 import com.jbkloh.dvd.repository.UsuarioRepository;
 
 import lombok.RequiredArgsConstructor;
@@ -47,6 +53,7 @@ public class AgendamentoService {
     private final ServicoPrestadoService servicoPrestadoService;
     private final SseService sseService;
     private final EmailService emailService;
+    private final DataSuspensaRepository dataSuspensaRepository;
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
 
     private static final ZoneId ZONA_SAO_PAULO = ZoneId.of("America/Sao_Paulo");
@@ -84,6 +91,8 @@ public class AgendamentoService {
 
     @Transactional
     public AgendamentoResponseDTO criarAgendamento(AgendamentoRequestDTO req) {
+        validarDataNaoSuspensa(req.dataAgendamento());
+
         if (agendamentoRepository.existsByDataAgendamentoAndHoraAgendamentoAndStatusAgendamentoTrue(req.dataAgendamento(), req.horaAgendamento())) {
             throw new AppException("Este agendamento não pode ser feito, pois outra pessoa já reservou o horário selecionado", HttpStatus.CONFLICT);
         }
@@ -142,6 +151,8 @@ public class AgendamentoService {
      */
     @Transactional
     public AgendamentoDetalhadoResponseDTO criarAgendamentoAdmin(AgendamentoAdminRequestDTO req) {
+        validarDataNaoSuspensa(req.data());
+
         if (agendamentoRepository.existsByDataAgendamentoAndHoraAgendamentoAndStatusAgendamentoTrue(req.data(), req.horario())) {
             throw new AppException("Já existe um agendamento neste horário", HttpStatus.CONFLICT);
         }
@@ -184,6 +195,12 @@ public class AgendamentoService {
     public AgendamentoDetalhadoResponseDTO atualizarAgendamento(AgendamentoUpdateRequestDTO req) {
         AgendamentoEntity agendamento = agendamentoRepository.findById(req.idAgendamento())
         .orElseThrow(() -> new AppException("Agendamento não encontrado", HttpStatus.NOT_FOUND));
+
+        // A edição não pode deixar um agendamento ATIVO numa data suspensa
+        // (mover para ela ou reativá-lo nela). Cancelar continua permitido.
+        if (Boolean.TRUE.equals(req.statusAgendamento())) {
+            validarDataNaoSuspensa(req.dataAgendamento());
+        }
 
         List<ServicoEntity> novosItens = req.itensIds().stream()
                 .map(servicoPrestadoService::validarEObterServicoParaAgendamento)
@@ -374,9 +391,113 @@ public class AgendamentoService {
 
     @Transactional(readOnly = true)
     public List<String> listarHorariosOcupados(LocalDate data) {
+        validarDataNaoSuspensa(data);
+
         return agendamentoRepository.findHorariosOcupadosPorData(data)
                 .stream()
                 .map(horario -> horario.format(TIME_FORMATTER))
                 .toList();
+    }
+
+    /**
+     * Data suspensa não aceita agendamento: responde 409 em vez de uma lista
+     * vazia, para o cliente não interpretar o dia como totalmente livre.
+     */
+    private void validarDataNaoSuspensa(LocalDate data) {
+        if (data != null && dataSuspensaRepository.existsByDataSuspensa(data)) {
+            throw new AppException("Esta data não está disponível para agendamento.", HttpStatus.CONFLICT);
+        }
+    }
+
+    /**
+     * Suspende uma data: registra o bloqueio, cancela (logicamente) todos os
+     * agendamentos ativos do dia e, somente após o commit, coloca na fila em
+     * memória o aviso por e-mail aos clientes afetados.
+     *
+     * A suspensão é gravada (com flush) antes do cancelamento: a restrição
+     * UNIQUE de data_suspensa faz uma segunda suspensão simultânea da mesma
+     * data esperar o commit desta e então falhar com 409. Se qualquer passo
+     * falhar, a transação inteira é revertida e nenhum e-mail é enviado, pois
+     * o envio está registrado apenas para afterCommit.
+     */
+    @Transactional
+    public DataSuspensaResponseDTO suspenderData(LocalDate data) {
+        if (dataSuspensaRepository.existsByDataSuspensa(data)) {
+            throw new AppException("Esta data já está suspensa.", HttpStatus.CONFLICT);
+        }
+
+        try {
+            dataSuspensaRepository.saveAndFlush(new DataSuspensaEntity(data));
+        } catch (DataIntegrityViolationException e) {
+            throw new AppException("Esta data já está suspensa.", HttpStatus.CONFLICT);
+        }
+
+        // Lista em memória dos destinatários (DISTINCT na consulta: um cliente
+        // com dois agendamentos no dia recebe um único aviso). Consultada antes
+        // do cancelamento porque considera apenas os agendamentos ativos.
+        List<DestinatarioCancelamentoDTO> destinatarios =
+                new ArrayList<>(agendamentoRepository.buscarDestinatariosComAgendamentoAtivoNaData(data));
+
+        // Mesmo cancelamento usado pelo painel administrativo: status = false
+        // (sem excluir o registro) + evento SSE após o commit.
+        List<AgendamentoEntity> agendamentosAtivos =
+                agendamentoRepository.findByDataAgendamentoAndStatusAgendamentoTrueOrderByHoraAgendamentoAsc(data);
+        agendamentosAtivos.forEach(agendamento -> cancelarAgendamentoAdmin(agendamento.getAgendamentoId()));
+
+        enviarEmailsCancelamentoAposCommit(destinatarios, data);
+
+        log.info("Data {} suspensa: {} agendamento(s) cancelado(s), {} cliente(s) a notificar",
+                data, agendamentosAtivos.size(), destinatarios.size());
+
+        return new DataSuspensaResponseDTO(data, agendamentosAtivos.size());
+    }
+
+    /**
+     * Datas suspensas de hoje em diante (fuso de São Paulo, o mesmo do salão).
+     * Datas passadas não interessam ao painel: já não podem receber agendamento.
+     */
+    public List<DataSuspensaItemResponseDTO> listarDatasSuspensasAtuais() {
+        return dataSuspensaRepository
+                .findByDataSuspensaGreaterThanEqualOrderByDataSuspensaAsc(LocalDate.now(ZONA_SAO_PAULO))
+                .stream()
+                .map(suspensa -> new DataSuspensaItemResponseDTO(suspensa.getDataSuspensa()))
+                .toList();
+    }
+
+    /**
+     * Remove o bloqueio da data, que volta a aceitar novos agendamentos. Os
+     * agendamentos cancelados pela suspensão continuam cancelados: reativar a
+     * data não recria nem reativa reservas.
+     */
+    @Transactional
+    public void reativarData(LocalDate data) {
+        if (dataSuspensaRepository.deleteByDataSuspensa(data) == 0) {
+            throw new AppException("Esta data não está suspensa.", HttpStatus.NOT_FOUND);
+        }
+        log.info("Data {} reativada para agendamentos", data);
+    }
+
+    /**
+     * Nenhuma chamada HTTP ao Resend acontece dentro da transação: a lista só
+     * é entregue à fila do EmailService no afterCommit, e a fila processa em
+     * outra thread. Uma falha no Resend, portanto, nunca reverte a suspensão.
+     */
+    private void enviarEmailsCancelamentoAposCommit(List<DestinatarioCancelamentoDTO> lista, LocalDate data) {
+        if (lista.isEmpty()) {
+            return;
+        }
+
+        List<DestinatarioCancelamentoDTO> destinatarios = List.copyOf(lista);
+
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    emailService.enfileirarEmailsCancelamentoPorSuspensao(destinatarios, data);
+                }
+            });
+        } else {
+            emailService.enfileirarEmailsCancelamentoPorSuspensao(destinatarios, data);
+        }
     }
 }

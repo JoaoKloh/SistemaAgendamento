@@ -25,9 +25,12 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import com.jbkloh.dvd.dto.request.AgendamentoAdminRequestDTO;
 import com.jbkloh.dvd.dto.request.AgendamentoUpdateRequestDTO;
 import com.jbkloh.dvd.dto.request.CriarServicoRequestDTO;
+import com.jbkloh.dvd.dto.request.DataSuspensaRequestDTO;
 import com.jbkloh.dvd.dto.request.PortfolioRequestDTO;
 import com.jbkloh.dvd.dto.response.AgendamentoDetalhadoResponseDTO;
 import com.jbkloh.dvd.dto.response.DashboardResumoResponseDTO;
+import com.jbkloh.dvd.dto.response.DataSuspensaItemResponseDTO;
+import com.jbkloh.dvd.dto.response.DataSuspensaResponseDTO;
 import com.jbkloh.dvd.dto.response.PortfolioResponseDTO;
 import com.jbkloh.dvd.service.AgendamentoService;
 import com.jbkloh.dvd.service.PortfolioService;
@@ -132,6 +135,25 @@ public class AdminController {
     @DeleteMapping("/apagar/{id}")
     public ResponseEntity<Void> apagarAgendamento(@PathVariable Long id) {
         agendamentoService.deletarAgendamento(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/datas-suspensas")
+    public ResponseEntity<DataSuspensaResponseDTO> suspenderData(@Valid @RequestBody DataSuspensaRequestDTO req) {
+        DataSuspensaResponseDTO response = agendamentoService.suspenderData(req.data());
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @GetMapping("/datas-suspensas")
+    public ResponseEntity<List<DataSuspensaItemResponseDTO>> listarDatasSuspensas() {
+        return ResponseEntity.ok(agendamentoService.listarDatasSuspensasAtuais());
+    }
+
+    @DeleteMapping("/datas-suspensas/{data}")
+    public ResponseEntity<Void> reativarData(
+            @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate data
+    ) {
+        agendamentoService.reativarData(data);
         return ResponseEntity.noContent().build();
     }
 

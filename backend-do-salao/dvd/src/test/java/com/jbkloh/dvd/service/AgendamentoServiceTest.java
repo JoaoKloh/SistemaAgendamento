@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -22,20 +23,27 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.jbkloh.dvd.dto.request.AgendamentoAdminRequestDTO;
 import com.jbkloh.dvd.dto.request.AgendamentoRequestDTO;
 import com.jbkloh.dvd.dto.response.DashboardResumoResponseDTO;
+import com.jbkloh.dvd.dto.response.DataSuspensaItemResponseDTO;
+import com.jbkloh.dvd.dto.response.DestinatarioCancelamentoDTO;
 import com.jbkloh.dvd.dto.response.ItemRankingComTipoResponseDTO;
 import com.jbkloh.dvd.dto.response.ResumoAgendamentosResponseDTO;
 import com.jbkloh.dvd.enums.TipoItem;
 import com.jbkloh.dvd.exception.AppException;
 import com.jbkloh.dvd.model.AgendamentoEntity;
 import com.jbkloh.dvd.model.ClienteEntity;
+import com.jbkloh.dvd.model.DataSuspensaEntity;
 import com.jbkloh.dvd.model.ServicoEntity;
 import com.jbkloh.dvd.model.UsuarioEntity;
 import com.jbkloh.dvd.repository.AgendamentoRepository;
+import com.jbkloh.dvd.repository.DataSuspensaRepository;
 import com.jbkloh.dvd.repository.UsuarioRepository;
 
 /**
@@ -63,6 +71,9 @@ class AgendamentoServiceTest {
 
     @Mock
     private EmailService emailService;
+
+    @Mock
+    private DataSuspensaRepository dataSuspensaRepository;
 
     @InjectMocks
     private AgendamentoService agendamentoService;
@@ -407,5 +418,230 @@ class AgendamentoServiceTest {
 
         verify(agendamentoRepository, never()).save(any());
         verify(sseEmiterManager, never()).notificarCancelamentoAgendamento(any());
+    }
+
+    // ---------------------------------------------------------------------
+    // Suspensão de datas
+    // ---------------------------------------------------------------------
+
+    private static final LocalDate DATA_SUSPENSA = LocalDate.now().plusDays(1);
+
+    private void assertConflito(org.assertj.core.api.ThrowableAssert.ThrowingCallable chamada, String mensagem) {
+        assertThatThrownBy(chamada)
+            .isInstanceOf(AppException.class)
+            .hasMessage(mensagem)
+            .extracting(ex -> ((AppException) ex).getHttpStatus())
+            .isEqualTo(HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void listarHorariosOcupados_deveLancarConflito_quandoDataSuspensa() {
+        when(dataSuspensaRepository.existsByDataSuspensa(DATA_SUSPENSA)).thenReturn(true);
+
+        assertConflito(() -> agendamentoService.listarHorariosOcupados(DATA_SUSPENSA),
+            "Esta data não está disponível para agendamento.");
+
+        verify(agendamentoRepository, never()).findHorariosOcupadosPorData(any());
+    }
+
+    @Test
+    void listarHorariosOcupados_deveRetornarHorarios_quandoDataNaoSuspensa() {
+        when(agendamentoRepository.findHorariosOcupadosPorData(DATA_SUSPENSA)).thenReturn(List.of(LocalTime.of(9, 30)));
+
+        assertThat(agendamentoService.listarHorariosOcupados(DATA_SUSPENSA)).containsExactly("09:30");
+    }
+
+    @Test
+    void criarAgendamento_deveLancarConflito_quandoDataSuspensa() {
+        AgendamentoRequestDTO req = criarRequestValido();
+        when(dataSuspensaRepository.existsByDataSuspensa(req.dataAgendamento())).thenReturn(true);
+
+        assertConflito(() -> agendamentoService.criarAgendamento(req),
+            "Esta data não está disponível para agendamento.");
+
+        verify(agendamentoRepository, never()).save(any());
+    }
+
+    @Test
+    void criarAgendamentoAdmin_deveLancarConflito_quandoDataSuspensa() {
+        AgendamentoAdminRequestDTO req = new AgendamentoAdminRequestDTO(
+            "Cliente", "cliente@teste.com", null, DATA_SUSPENSA, LocalTime.of(10, 0), List.of(1L));
+        when(dataSuspensaRepository.existsByDataSuspensa(DATA_SUSPENSA)).thenReturn(true);
+
+        assertConflito(() -> agendamentoService.criarAgendamentoAdmin(req),
+            "Esta data não está disponível para agendamento.");
+
+        verify(agendamentoRepository, never()).save(any());
+    }
+
+    @Test
+    void suspenderData_deveLancarConflito_quandoDataJaSuspensa() {
+        when(dataSuspensaRepository.existsByDataSuspensa(DATA_SUSPENSA)).thenReturn(true);
+
+        assertConflito(() -> agendamentoService.suspenderData(DATA_SUSPENSA), "Esta data já está suspensa.");
+
+        verify(dataSuspensaRepository, never()).saveAndFlush(any());
+        verify(agendamentoRepository, never()).save(any());
+        verify(emailService, never()).enfileirarEmailsCancelamentoPorSuspensao(any(), any());
+    }
+
+    @Test
+    void suspenderData_deveLancarConflito_quandoRestricaoUniqueViolada() {
+        // Outra requisição suspendeu a mesma data entre a verificação e o insert.
+        when(dataSuspensaRepository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("unique"));
+
+        assertConflito(() -> agendamentoService.suspenderData(DATA_SUSPENSA), "Esta data já está suspensa.");
+
+        verify(agendamentoRepository, never()).save(any());
+        verify(emailService, never()).enfileirarEmailsCancelamentoPorSuspensao(any(), any());
+    }
+
+    @Test
+    void suspenderData_semAgendamentos_deveRegistrarDataSemEnviarEmail() {
+        when(agendamentoRepository.buscarDestinatariosComAgendamentoAtivoNaData(DATA_SUSPENSA)).thenReturn(List.of());
+        when(agendamentoRepository.findByDataAgendamentoAndStatusAgendamentoTrueOrderByHoraAgendamentoAsc(DATA_SUSPENSA))
+            .thenReturn(List.of());
+
+        var response = agendamentoService.suspenderData(DATA_SUSPENSA);
+
+        assertThat(response.dataSuspensa()).isEqualTo(DATA_SUSPENSA);
+        assertThat(response.agendamentosCancelados()).isZero();
+        verify(dataSuspensaRepository).saveAndFlush(argThat((DataSuspensaEntity d) -> DATA_SUSPENSA.equals(d.getDataSuspensa())));
+        verify(emailService, never()).enfileirarEmailsCancelamentoPorSuspensao(any(), any());
+    }
+
+    @Test
+    void suspenderData_comAgendamentos_deveCancelarSemExcluirEEnfileirarEmails() {
+        AgendamentoEntity a1 = criarAgendamentoDoCliente(10L, "a@teste.com", true);
+        AgendamentoEntity a2 = criarAgendamentoDoCliente(11L, "b@teste.com", true);
+        prepararSuspensaoComAgendamentos(a1, a2);
+
+        var response = agendamentoService.suspenderData(DATA_SUSPENSA);
+
+        assertThat(response.agendamentosCancelados()).isEqualTo(2);
+        assertThat(a1.getStatusAgendamento()).isFalse();
+        assertThat(a2.getStatusAgendamento()).isFalse();
+        verify(agendamentoRepository, never()).deleteById(anyLong());
+        verify(sseEmiterManager, times(2)).notificarCancelamentoAgendamento(any());
+        verify(emailService).enfileirarEmailsCancelamentoPorSuspensao(List.of(
+            new DestinatarioCancelamentoDTO("a@teste.com", "CLIENTE"),
+            new DestinatarioCancelamentoDTO("b@teste.com", "CLIENTE")), DATA_SUSPENSA);
+    }
+
+    @Test
+    void suspenderData_deveEnfileirarEmailsSomenteAposCommit() {
+        AgendamentoEntity a1 = criarAgendamentoDoCliente(10L, "a@teste.com", true);
+        prepararSuspensaoComAgendamentos(a1);
+
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            agendamentoService.suspenderData(DATA_SUSPENSA);
+
+            // Dentro da transação: nada foi enviado ainda.
+            verify(emailService, never()).enfileirarEmailsCancelamentoPorSuspensao(any(), any());
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+
+            verify(emailService).enfileirarEmailsCancelamentoPorSuspensao(
+                List.of(new DestinatarioCancelamentoDTO("a@teste.com", "CLIENTE")), DATA_SUSPENSA);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+    }
+
+    @Test
+    void suspenderData_naoDeveEnviarEmails_quandoTransacaoFalha() {
+        AgendamentoEntity a1 = criarAgendamentoDoCliente(10L, "a@teste.com", true);
+        when(agendamentoRepository.buscarDestinatariosComAgendamentoAtivoNaData(DATA_SUSPENSA))
+            .thenReturn(List.of(new DestinatarioCancelamentoDTO("a@teste.com", "CLIENTE")));
+        when(agendamentoRepository.findByDataAgendamentoAndStatusAgendamentoTrueOrderByHoraAgendamentoAsc(DATA_SUSPENSA))
+            .thenReturn(List.of(a1));
+        when(agendamentoRepository.findById(10L)).thenReturn(Optional.of(a1));
+        when(agendamentoRepository.save(any())).thenThrow(new RuntimeException("falha no banco"));
+
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertThatThrownBy(() -> agendamentoService.suspenderData(DATA_SUSPENSA))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessage("falha no banco");
+
+            // No rollback o Spring chama afterCompletion, nunca afterCommit.
+            TransactionSynchronizationManager.getSynchronizations()
+                .forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
+
+            verify(emailService, never()).enfileirarEmailsCancelamentoPorSuspensao(any(), any());
+            verify(sseEmiterManager, never()).notificarCancelamentoAgendamento(any());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+    }
+
+    @Test
+    void atualizarAgendamento_deveLancarConflito_quandoMantemAtivoEmDataSuspensa() {
+        AgendamentoEntity existente = criarAgendamentoDoCliente(10L, "a@teste.com", true);
+        when(agendamentoRepository.findById(10L)).thenReturn(Optional.of(existente));
+        when(dataSuspensaRepository.existsByDataSuspensa(DATA_SUSPENSA)).thenReturn(true);
+
+        var req = new com.jbkloh.dvd.dto.request.AgendamentoUpdateRequestDTO(
+            10L, DATA_SUSPENSA, LocalTime.of(11, 0), true, List.of(1L));
+
+        assertConflito(() -> agendamentoService.atualizarAgendamento(req),
+            "Esta data não está disponível para agendamento.");
+
+        verify(agendamentoRepository, never()).save(any());
+    }
+
+    private void prepararSuspensaoComAgendamentos(AgendamentoEntity... agendamentos) {
+        List<DestinatarioCancelamentoDTO> destinatarios = java.util.Arrays.stream(agendamentos)
+            .map(a -> new DestinatarioCancelamentoDTO(a.getCliente().getEmail(), a.getCliente().getNome()))
+            .toList();
+        when(agendamentoRepository.buscarDestinatariosComAgendamentoAtivoNaData(DATA_SUSPENSA)).thenReturn(destinatarios);
+        when(agendamentoRepository.findByDataAgendamentoAndStatusAgendamentoTrueOrderByHoraAgendamentoAsc(DATA_SUSPENSA))
+            .thenReturn(List.of(agendamentos));
+        for (AgendamentoEntity a : agendamentos) {
+            when(agendamentoRepository.findById(a.getAgendamentoId())).thenReturn(Optional.of(a));
+        }
+        when(agendamentoRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+    }
+
+    // ---------------------------------------------------------------------
+    // Listagem e reativação de datas suspensas
+    // ---------------------------------------------------------------------
+
+    @Test
+    void listarDatasSuspensasAtuais_deveConsultarAPartirDeHojeEmSaoPaulo() {
+        LocalDate hoje = LocalDate.now(ZoneId.of("America/Sao_Paulo"));
+        when(dataSuspensaRepository.findByDataSuspensaGreaterThanEqualOrderByDataSuspensaAsc(hoje))
+            .thenReturn(List.of(new DataSuspensaEntity(hoje), new DataSuspensaEntity(hoje.plusDays(5))));
+
+        List<DataSuspensaItemResponseDTO> datas = agendamentoService.listarDatasSuspensasAtuais();
+
+        assertThat(datas).extracting(DataSuspensaItemResponseDTO::dataSuspensa)
+            .containsExactly(hoje, hoje.plusDays(5));
+    }
+
+    @Test
+    void reativarData_deveRemoverASuspensao() {
+        when(dataSuspensaRepository.deleteByDataSuspensa(DATA_SUSPENSA)).thenReturn(1L);
+
+        agendamentoService.reativarData(DATA_SUSPENSA);
+
+        verify(dataSuspensaRepository).deleteByDataSuspensa(DATA_SUSPENSA);
+        verify(agendamentoRepository, never()).save(any());
+    }
+
+    @Test
+    void reativarData_deveLancarNotFound_quandoDataNaoEstaSuspensa() {
+        when(dataSuspensaRepository.deleteByDataSuspensa(DATA_SUSPENSA)).thenReturn(0L);
+
+        assertThatThrownBy(() -> agendamentoService.reativarData(DATA_SUSPENSA))
+            .isInstanceOf(AppException.class)
+            .hasMessage("Esta data não está suspensa.")
+            .extracting(ex -> ((AppException) ex).getHttpStatus())
+            .isEqualTo(HttpStatus.NOT_FOUND);
     }
 }

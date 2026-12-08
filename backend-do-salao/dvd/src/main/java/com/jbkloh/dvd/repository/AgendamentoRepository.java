@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import com.jbkloh.dvd.dto.response.DestinatarioCancelamentoDTO;
 import com.jbkloh.dvd.dto.response.ItemRankingComTipoResponseDTO;
 import com.jbkloh.dvd.dto.response.ResumoAgendamentosResponseDTO;
 import com.jbkloh.dvd.model.AgendamentoEntity;
@@ -91,4 +92,18 @@ public interface AgendamentoRepository extends JpaRepository<AgendamentoEntity, 
           AND a.statusAgendamento = true
     """)
     List<LocalTime> findHorariosOcupadosPorData(@Param("data") LocalDate data);
+
+    // E-mail e nome (sem repetição) dos clientes com agendamento ATIVO na
+    // data: exatamente os que serão cancelados por uma suspensão. Os dados
+    // ficam em cliente (nem todo cliente tem usuário), por isso o JOIN é com
+    // cliente. Como o e-mail é único em cliente, o DISTINCT resulta em um
+    // único destinatário por cliente.
+    @Query("""
+        SELECT DISTINCT new com.jbkloh.dvd.dto.response.DestinatarioCancelamentoDTO(c.email, c.nome)
+        FROM AgendamentoEntity a
+        JOIN a.cliente c
+        WHERE a.dataAgendamento = :data
+          AND a.statusAgendamento = true
+    """)
+    List<DestinatarioCancelamentoDTO> buscarDestinatariosComAgendamentoAtivoNaData(@Param("data") LocalDate data);
 }
